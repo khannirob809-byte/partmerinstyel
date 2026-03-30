@@ -1,0 +1,229 @@
+<!DOCTYPE html>
+<html lang="bn">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>All In One - Faster Invoice</title>
+    <link href="https://cdn.jsdelivr.net/npm/select2@4.1.0-rc.0/dist/css/select2.min.css" rel="stylesheet" />
+    <script src="https://code.jquery.com/jquery-3.6.0.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/select2@4.1.0-rc.0/dist/js/select2.min.js"></script>
+
+    <style>
+        body { font-family: 'Segoe UI', Arial, sans-serif; background: #f4f7f6; padding: 15px; }
+        .container { max-width: 450px; background: #fff; padding: 25px; border-radius: 15px; margin: auto; box-shadow: 0 10px 30px rgba(0,0,0,0.1); }
+        h2 { text-align: center; color: #1a73e8; margin-bottom: 20px; border-bottom: 3px solid #28a745; display: inline-block; width: 100%; padding-bottom: 10px; }
+        label { font-weight: 600; display: block; margin-top: 15px; color: #333; font-size: 14px; }
+        input, textarea, .select2-container { width: 100% !important; margin-top: 5px; }
+        input, textarea { padding: 12px; border: 1px solid #ddd; border-radius: 8px; font-size: 15px; transition: 0.3s; }
+        .btn-group { display: flex; flex-direction: column; gap: 12px; margin-top: 25px; }
+        .btn-courier { padding: 15px; background: #007bff; color: white; border: none; border-radius: 8px; cursor: pointer; font-weight: bold; font-size: 16px; transition: 0.3s; }
+        .btn-courier:disabled { background: #ccc; cursor: not-allowed; }
+        .btn-print { padding: 15px; background: #28a745; color: white; border: none; border-radius: 8px; cursor: pointer; font-weight: bold; font-size: 16px; }
+        #printArea { display: none; padding: 20px; border: 2px dashed #333; background: #fff; margin-top: 20px; border-radius: 10px; }
+        @media print {
+            body * { visibility: hidden; }
+            #printArea, #printArea * { visibility: visible; display: block; }
+            #printArea { position: absolute; left: 0; top: 0; width: 100%; border: none; }
+        }
+    </style>
+</head>
+<body>
+
+<div class="container">
+    <h2>ALL IN ONE Invoice</h2>
+    
+    <label>Customer Name:</label>
+    <input type="text" id="custName" placeholder="নাম লিখুন">
+
+    <label>Mobile Number:</label>
+    <input type="tel" id="custPhone" maxlength="11" placeholder="01XXXXXXXXX">
+
+    <label>District:</label>
+    <select id="district" class="js-searchable"><option value="">Select District</option></select>
+
+    <label>Thana:</label>
+    <select id="thana" class="js-searchable"><option value="">Select Thana</option></select>
+
+    <label>Full Address:</label>
+    <textarea id="fullAddress" rows="2" placeholder="বিস্তারিত ঠিকানা (গ্রাম/রোড/বাসা)"></textarea>
+
+    <label>Product Price (৳):</label>
+    <input type="number" id="price" value="0">
+    
+    <label>Delivery Charge (৳):</label>
+    <input type="number" id="delivery" value="0">
+    
+    <div class="btn-group">
+        <button id="sendBtn" class="btn-courier" onclick="sendToSteadfast()">১. কুরিয়ারে পাঠান (সরাসরি)</button>
+        <button class="btn-print" onclick="generatePrint()">২. মেমো প্রিন্ট করুন</button>
+    </div>
+
+    <div id="printArea">
+        <div style="text-align:center;">
+            <strong style="font-size: 20px;">ALL IN ONE SHOP</strong><br>
+            <span>Parcel ID: <span id="resParcelID">---</span></span><hr>
+        </div>
+        <p><strong>Customer:</strong> <span id="resName"></span></p>
+        <p><strong>Phone:</strong> <span id="resPhone"></span></p>
+        <p><strong>Address:</strong> <span id="resAddr"></span></p>
+        <p style="font-size: 18px;"><strong>Total Payable:</strong> <span id="resTotal">0</span> TK</p>
+    </div>
+</div>
+
+<script>
+    // API Credentials
+    const API_KEY = "k2qs6owhokhfgvofjq6yt26m7nprsy5q";
+    const SECRET_KEY = "111fqesmzms1ueni4yaomx6b";
+    
+    // Using a CORS Proxy to bypass browser restrictions
+    const PROXY_URL = "https://cors-anywhere.herokuapp.com/";
+    const API_URL = "https://portal.steadfast.com.bd/api/v1/create_order";
+
+    const bdData = {
+        "Dhaka City": ["Mirpur", "Uttara", "Gulshan", "Dhanmondi", "Mohammadpur", "Badda", "Motijheel", "Shahbagh", "Jatrabari", "Demra", "Farmgate", "Azimpur", "Vatara", "Khilkhet", "Banani", "Rampura", "Pallabi", "Tejgaon", "Shyamoli", "Sutrapur"],
+        "Sub Dhaka": ["Savar", "Ashulia", "Keraniganj", "Dhamrai", "Dohar", "Nababganj"],
+        "Gazipur": ["Gazipur Sadar", "Kaliakair", "Kaliganj", "Kapasia", "Sreepur"],
+        "Narayanganj": ["Narayanganj Sadar", "Araihazar", "Bandar", "Rupganj", "Sonargaon"],
+        "Narsingdi": ["Narsingdi Sadar", "Belabo", "Monohardi", "Palash", "Raipura", "Shibpur"],
+        "Tangail": ["Tangail Sadar", "Basail", "Bhuapur", "Delduar", "Ghatail", "Gopalpur", "Kalihati", "Madhupur", "Mirzapur", "Nagarpur", "Sakhipur", "Dhanbari"],
+        "Manikganj": ["Manikganj Sadar", "Singair", "Shibalaya", "Saturia", "Harirampur", "Gheor", "Daulatpur"],
+        "Munshiganj": ["Munshiganj Sadar", "Gajaria", "Lohajang", "Sirajdikhan", "Sreenagar", "Tongibari"],
+        "Faridpur": ["Faridpur Sadar", "Boalmari", "Alfadanga", "Madhukhali", "Nagarkanda", "Saltha", "Charbhadrasan", "Sadarpur", "Bhanga"],
+        "Gopalganj": ["Gopalganj Sadar", "Kashiani", "Kotalipara", "Muksudpur", "Tungipara"],
+        "Madaripur": ["Madaripur Sadar", "Kalkini", "Rajoir", "Shibchar"],
+        "Rajbari": ["Rajbari Sadar", "Baliakandi", "Goalandaghat", "Pangsha", "Kalukhali"],
+        "Shariatpur": ["Shariatpur Sadar", "Bhedarganj", "Damudya", "Gosairhat", "Naria", "Zajira"],
+        "Kishoreganj": ["Kishoreganj Sadar", "Austagram", "Bajitpur", "Bhairab", "Hossainpur", "Itna", "Karimganj", "Katiadi", "Kuliarchar", "Mithamain", "Nikli", "Pakundia", "Tarail"],
+        "Mymensingh": ["Mymensingh Sadar", "Bhaluka", "Dhobaura", "Fulbaria", "Gaffargaon", "Gauripur", "Haluaghat", "Ishwarganj", "Muktagachha", "Nandail", "Phulpur", "Taraikand"],
+        "Jamalpur": ["Jamalpur Sadar", "Bakshiganj", "Dewanganj", "Islampur", "Madarganj", "Melenandaha", "Sarishabari"],
+        "Netrokona": ["Netrokona Sadar", "Atpara", "Barhatta", "Durgapur", "Khaliajuri", "Kalmakanda", "Kendua", "Madan", "Mohanganj", "Purbadhala"],
+        "Sherpur": ["Sherpur Sadar", "Jhenaigati", "Nakla", "Nalitabari", "Sreebardi"],
+        "Chattogram": ["Chittagong Sadar", "Anwara", "Banshkhali", "Boalkhali", "Chandanaish", "Fatikchhari", "Hathazari", "Lohagara", "Mirsharai", "Patiya", "Rangunia", "Raozan", "Sandwip", "Satkania", "Sitakunda"],
+        "Coxsbazar": ["Coxs Bazar Sadar", "Chakaria", "Kutubdia", "Maheskhali", "Ramu", "Teknaf", "Ukhia", "Pekua"],
+        "Cumilla": ["Cumilla Sadar", "Barura", "Brahmanpara", "Burichang", "Chandina", "Chauddagram", "Daudkandi", "Debidwar", "Homna", "Laksam", "Muradnagar", "Nangalkot", "Titas", "Meghna", "Monohargonj"],
+        "Brahmanbaria": ["Brahmanbaria Sadar", "Ashuganj", "Bancharampur", "Bijoynagar", "Kasba", "Nabinagar", "Nasirnagar", "Sarail", "Akhaura"],
+        "Chandpur": ["Chandpur Sadar", "Faridganj", "Haimchar", "Haziganj", "Kachua", "Matlab North", "Matlab South", "Shahrasti"],
+        "Noakhali": ["Noakhali Sadar", "Begumganj", "Chatkhil", "Companiganj", "Hatiya", "Senbagh", "Sonaimuri", "Subarnachar", "Kabirhat"],
+        "Feni": ["Feni Sadar", "Chhagalnaiya", "Daganbhuiyan", "Parshuram", "Fulgazi", "Sonagazi"],
+        "Lakshmipur": ["Lakshmipur Sadar", "Ramganj", "Raipur", "Ramgati", "Kamalnagar"],
+        "Rangamati": ["Rangamati Sadar", "Bagaichhari", "Barkal", "Kawkhali", "Belaichhari", "Kaptai", "Juraichhari", "Langadu", "Nanicar", "Rajasthali"],
+        "Khagrachhari": ["Khagrachhari Sadar", "Dighinala", "Lakshmichhari", "Mahalchhari", "Manikchhari", "Matiranga", "Panchhari", "Ramgarh"],
+        "Bandarban": ["Bandarban Sadar", "Alikadam", "Lama", "Naikhongchhari", "Rowangchhari", "Ruma", "Thanchi"],
+        "Sylhet": ["Sylhet Sadar", "Balaganj", "Beanibazar", "Bishwanath", "Companiganj", "Fenchuganj", "Golapganj", "Gowainghat", "Jaintiapur", "Kanaighat", "Osmani Nagar", "Zakiganj"],
+        "Moulvibazar": ["Moulvibazar Sadar", "Barlekha", "Kamalganj", "Kulaura", "Rajnagar", "Sreemangal", "Juri"],
+        "Habiganj": ["Habiganj Sadar", "Ajmiriganj", "Bahubal", "Baniyachong", "Chunarughat", "Lakhai", "Madhabpur", "Nabiganj"],
+        "Sunamganj": ["Sunamganj Sadar", "Bishwamambarpur", "Chhatak", "Derai", "Dharamapasha", "Dowarabazar", "Jagannathpur", "Jamalganj", "Sullah", "Tahirpur", "South Sunamganj"],
+        "Rajshahi": ["Rajshahi Sadar", "Bagha", "Bagmara", "Charghat", "Durgapur", "Godagari", "Mohanpur", "Paba", "Puthia", "Tanore"],
+        "Bogra": ["Bogra Sadar", "Adamdighi", "Dhunat", "Dhupchanchia", "Gabtali", "Kahaloo", "Nandigram", "Sariakandi", "Sherpur", "Shibganj", "Sonatala"],
+        "Joypurhat": ["Joypurhat Sadar", "Akkelpur", "Kalai", "Khetlal", "Panchbibi"],
+        "Naogaon": ["Naogaon Sadar", "Atrai", "Badalgachhi", "Dhamoirhat", "Manda", "Mahadevpur", "Niamatpur", "Patnitala", "Porsha", "Raninagar", "Sapahar"],
+        "Natore": ["Natore Sadar", "Bagatipara", "Baraigram", "Gurudaspur", "Lalpur", "Singra", "Naldanga"],
+        "Pabna": ["Pabna Sadar", "Atgharia", "Bera", "Bhangura", "Chatmohar", "Faridpur", "Ishwardi", "Santhia", "Sujanagar"],
+        "Sirajganj": ["Sirajganj Sadar", "Belkuchi", "Chauhali", "Kamarkhanda", "Kazipur", "Raiganj", "Shahjadpur", "Tarash", "Ullahpara"],
+        "Chapainawabganj": ["Chapainawabganj Sadar", "Bholahat", "Gomastapur", "Nachole", "Shibganj"],
+        "Rangpur": ["Rangpur Sadar", "Badarganj", "Gangachara", "Kaunia", "Mithapukur", "Pirgachha", "Pirganj", "Taraganj"],
+        "Dinajpur": ["Dinajpur Sadar", "Birampur", "Birganj", "Biral", "Bochaganj", "Chirirbandar", "Phulbari", "Ghoraghat", "Hakimpur", "Kaharole", "Khansama", "Nawabganj", "Parbatipur"],
+        "Gaibandha": ["Gaibandha Sadar", "Phulchhari", "Gobindaganj", "Palashbari", "Sadullapur", "Saghata", "Sundarganj"],
+        "Kurigram": ["Kurigram Sadar", "Bhurungamari", "Char Rajibpur", "Chilmari", "Phulbari", "Nageshwari", "Rajarhat", "Raomari", "Ulipur"],
+        "Lalmonirhat": ["Lalmonirhat Sadar", "Aditmari", "Hatibandha", "Kaliganj", "Patgram"],
+        "Nilphamari": ["Nilphamari Sadar", "Dimla", "Domar", "Jaldhaka", "Kishoreganj", "Saidpur"],
+        "Panchagarh": ["Panchagarh Sadar", "Atwari", "Boda", "Debiganj", "Tetulia"],
+        "Thakurgaon": ["Thakurgaon Sadar", "Baliadangi", "Haripur", "Pirganj", "Ranisankail"],
+        "Khulna": ["Khulna Sadar", "Batiaghata", "Dacope", "Dumuria", "Dighalia", "Koyra", "Paikgachha", "Phultala", "Rupsha", "Terokhada"],
+        "Bagerhat": ["Bagerhat Sadar", "Chitalmari", "Fakirhat", "Kachua", "Mollahat", "Mongla", "Morrelganj", "Rampal", "Sarankhola"],
+        "Jashore": ["Jashore Sadar", "Abhaynagar", "Bagherpara", "Chaugachha", "Jhikargachha", "Keshabpur", "Manirampur", "Sharsha"],
+        "Jhenaidah": ["Jhenaidah Sadar", "Harinakunda", "Kaliganj", "Kotchandpur", "Maheshpur", "Shailkupa"],
+        "Kushtia": ["Kushtia Sadar", "Bheramara", "Daulatpur", "Khoksa", "Kumarkhali", "Mirpur"],
+        "Magura": ["Magura Sadar", "Mohammadpur", "Shalikha", "Sreepur"],
+        "Meherpur": ["Meherpur Sadar", "Gangni", "Mujibnagar"],
+        "Narail": ["Narail Sadar", "Lohagara", "Kalia"],
+        "Satkhira": ["Satkhira Sadar", "Assasuni", "Debhata", "Kalaroa", "Kaliganj", "Shyamnagar", "Tala"],
+        "Chuadanga": ["Chuadanga Sadar", "Alamdanga", "Damurhuda", "Jibannagar"],
+        "Barishal": ["Barishal Sadar", "Agailjhara", "Babuganj", "Bakerganj", "Banaripara", "Gaurnadi", "Hizla", "Mehendiganj", "Muladi", "Wazirpur"],
+        "Bhola": ["Bhola Sadar", "Burhanuddin", "Char Fasson", "Daulatkhan", "Lalmohan", "Manpura", "Tazumuddin"],
+        "Jhalokati": ["Jhalokati Sadar", "Kathalia", "Nalchity", "Rajapur"],
+        "Patuakhali": ["Patuakhali Sadar", "Bauphal", "Dashmina", "Galachipa", "Kalapara", "Mirzaganj", "Rangabali", "Dumki"],
+        "Pirojpur": ["Pirojpur Sadar", "Bhandaria", "Kawkhali", "Mathbaria", "Nazirpur", "Nesarabad", "Zianagar"],
+        "Barguna": ["Barguna Sadar", "Amtali", "Betagi", "Bamna", "Patharghata", "Taltali"]
+    };
+
+    $(document).ready(function() {
+        $('.js-searchable').select2();
+        Object.keys(bdData).sort().forEach(d => $('#district').append(new Option(d, d)));
+        
+        $('#district').change(function() {
+            const d = $(this).val();
+            const t = $('#thana').empty().append(new Option("Select Thana", ""));
+            if(d) {
+                bdData[d].sort().forEach(th => t.append(new Option(th, th)));
+                if (d === "Dhaka City") $('#delivery').val(80);
+                else $('#delivery').val(150);
+            }
+        });
+    });
+
+    function sendToSteadfast() {
+        const name = $('#custName').val();
+        const phone = $('#custPhone').val();
+        const dist = $('#district').val();
+        const thana = $('#thana').val();
+        const fullAddr = $('#fullAddress').val();
+        const sendBtn = $('#sendBtn');
+        
+        if(!name || phone.length < 11 || !dist || !thana || !fullAddr) {
+            alert("সব তথ্য (নাম, ফোন, জেলা, থানা এবং বিস্তারিত ঠিকানা) সঠিকভাবে পূরণ করুন!"); 
+            return;
+        }
+
+        sendBtn.prop('disabled', true).text("পাঠানো হচ্ছে...");
+
+        const orderData = {
+            "invoice": "AIO-" + Date.now().toString().slice(-6),
+            "recipient_name": name,
+            "recipient_phone": phone,
+            "recipient_address": fullAddr + ", " + thana + ", " + dist,
+            "cod_amount": (parseFloat($('#price').val()) || 0) + (parseFloat($('#delivery').val()) || 0),
+            "note": "AIO Web Entry"
+        };
+
+        $.ajax({
+            url: PROXY_URL + API_URL, // Using Proxy here
+            method: "POST",
+            headers: {
+                "Api-Key": API_KEY,
+                "Secret-Key": SECRET_KEY,
+                "Content-Type": "application/json"
+            },
+            data: JSON.stringify(orderData),
+            success: function(res) {
+                sendBtn.prop('disabled', false).text("১. কুরিয়ারে পাঠান (সরাসরি)");
+                if(res.status === 200) {
+                    $('#resParcelID').text(res.consignment.consignment_id);
+                    alert("অভিনন্দন! অর্ডার সফল হয়েছে। কনসাইনমেন্ট আইডি: " + res.consignment.consignment_id);
+                } else {
+                    alert("কুরিয়ার সার্ভার মেসেজ: " + (res.message || "অর্ডার নেওয়া হয়নি।"));
+                }
+            },
+            error: function(xhr) {
+                sendBtn.prop('disabled', false).text("১. কুরিয়ারে পাঠান (সরাসরি)");
+                if (xhr.status === 403) {
+                    alert("বিকাশকারী সতর্কতা: দয়া করে https://cors-anywhere.herokuapp.com/corsdemo লিংকে গিয়ে 'Request temporary access' বাটনে ক্লিক করুন, তারপর আবার চেষ্টা করুন।");
+                } else {
+                    alert("এরর! ইন্টারনেট কানেকশন বা API কী পরীক্ষা করুন।");
+                }
+            }
+        });
+    }
+
+    function generatePrint() {
+        if(!$('#custName').val()) { alert("আগে কাস্টমার তথ্য পূরণ করুন"); return; }
+        $('#resName').text($('#custName').val());
+        $('#resPhone').text($('#custPhone').val());
+        $('#resAddr').text($('#fullAddress').val() + ", " + $('#thana').val() + ", " + $('#district').val());
+        $('#resTotal').text((parseFloat($('#price').val()) || 0) + (parseFloat($('#delivery').val()) || 0));
+        $('#printArea').show();
+        setTimeout(() => { window.print(); $('#printArea').hide(); }, 500);
+    }
+</script>
+</body>
+</html>
